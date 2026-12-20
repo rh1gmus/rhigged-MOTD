@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# l33t-motd :: banner + identity strip
+. /usr/local/lib/l33t-motd/lib.sh 2>/dev/null || exit 0
+
+text="${L33T_BANNER_TEXT:-$(hostname -s)}"
+lines=()
+case "$L33T_BANNER_ENGINE" in
+  toilet) have toilet && mapfile -t lines < <(toilet -w 100 -f "$L33T_FONT" "$text" 2>/dev/null) ;;
+  none)   ;;
+  *)      have figlet && mapfile -t lines < <(figlet -w 100 -f "$L33T_FONT" "$text" 2>/dev/null || figlet -w 100 "$text") ;;
+esac
+
+echo
+if (( ${#lines[@]} )); then
+  i=0; n=${#L33T_GRAD[@]}
+  for l in "${lines[@]}"; do
+    [[ -z "${l// /}" ]] && continue
+    printf '  %s%s%s%s\n' "$(fg "${L33T_GRAD[i % n]}")" "$C_B" "$l" "$C_RST"
+    i=$((i + 1))
+  done
+else
+  printf '  %s%s>>> %s <<<%s\n' "$C_ACC" "$C_B" "$text" "$C_RST"
+fi
+
+# --- identity strip --------------------------------------------------------
+# shellcheck source=/dev/null
+. /etc/os-release 2>/dev/null
+os="${PRETTY_NAME:-linux}"
+kern="$(uname -r)"
+arch="$(uname -m)"
+
+plat=""
+if have systemd-detect-virt; then
+  v="$(systemd-detect-virt 2>/dev/null)"
+  [ "$v" != "none" ] && plat="$v"
+fi
+vend="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)"
+case "$vend" in
+  *DigitalOcean*) plat="digitalocean" ;;
+  *Microsoft*)    plat="${plat:-hyperv}/azure?" ;;
+  *Amazon*)       plat="aws" ;;
+  *Google*)       plat="gcp" ;;
+esac
+[ -z "$plat" ] && plat="bare-metal"
+
+read -r up _ < /proc/uptime
+upt="$(ago "${up%.*}")"
+
+sep="${C_FAINT} ░ ${C_DIM}"
+strip="${C_TXT}${os}${sep}${kern}${sep}${arch}${sep}${plat}${sep}up ${C_ACC}${upt}"
+printf '  %s░▒▓%s %s %s▓▒░%s\n' "$C_FAINT" "$C_RST" "$strip" "$C_FAINT" "$C_RST"
+
+role=""
+[ -n "$L33T_ROLE" ] && role="${C_FAINT}::${C_RST} ${C_ACC2}${L33T_ROLE}${C_RST} "
+printf '  %s>>%s %s[ %s ]%s %s%s:: %s%s%s\n' \
+  "$C_ACC" "$C_RST" "$C_OK$C_B" "$(leet 'access granted')" "$C_RST" \
+  "$role" "$C_FAINT" "$C_DIM" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$C_RST"

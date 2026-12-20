@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# l33t-motd :: cpu / load / memory / swap / disks / procs / users
+. /usr/local/lib/l33t-motd/lib.sh 2>/dev/null || exit 0
+
+section "01" "SYS.C0R3"
+
+# --- cpu ---------------------------------------------------------------------
+cores=$(nproc 2>/dev/null || echo 1)
+model=$(awk -F: '/^model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null \
+        | sed -E 's/\((R|TM|tm)\)//g; s/ CPU//; s/@.*//; s/ +/ /g; s/^ //; s/ $//')
+[ -z "$model" ] && model=$(uname -p)
+kv "cpu" "${C_TXT}${model}${C_RST} ${C_FAINT}x${C_RST}${C_ACC}${cores}${C_RST}"
+
+# --- load --------------------------------------------------------------------
+read -r l1 l5 l15 _ < /proc/loadavg
+lp=$(awk -v l="$l1" -v c="$cores" 'BEGIN{p=l/c*100; if(p>100)p=100; printf "%.0f", p}')
+kv "load" "$(bar "$lp") $(pctfmt "$lp")  ${C_TXT}${l1}${C_RST} ${C_DIM}${l5} ${l15}${C_RST}"
+
+# --- memory / swap -----------------------------------------------------------
+read -r mt ma st sf < <(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{st=$2} /^SwapFree:/{sf=$2}
+  END{printf "%d %d %d %d\n", t*1024, a*1024, st*1024, sf*1024}' /proc/meminfo)
+mu=$(( mt - ma ))
+mp=$(awk -v u="$mu" -v t="$mt" 'BEGIN{printf "%.1f", (t>0?u/t*100:0)}')
+kv "memory" "$(bar "$mp") $(pctfmt "$mp")  ${C_TXT}$(human "$mu")${C_RST}${C_DIM} / $(human "$mt")${C_RST}"
+
+if (( st > 0 )); then
+  su=$(( st - sf ))
+  sp=$(awk -v u="$su" -v t="$st" 'BEGIN{printf "%.1f", u/t*100}')
+  kv "swap" "$(bar "$sp") $(pctfmt "$sp")  ${C_TXT}$(human "$su")${C_RST}${C_DIM} / $(human "$st")${C_RST}"
+else
+  kv "swap" "${C_FAINT}-- n0n3 --${C_RST}"
+fi
+
+# --- disks -------------------------------------------------------------------
+xargs_=()
+for t in $L33T_DISK_EXCLUDE_TYPES; do xargs_+=(-x "$t"); done
+n=0
+while read -r target size used pcent; do
+  (( n >= L33T_MAX_DISKS )) && break
+  [[ "$target" == /snap/* || "$target" == /run/* || "$target" == /boot/efi ]] && continue
+  p=${pcent%\%}
+  label="$target"
+  (( ${#label} > 9 )) && label="~${label: -8}"
+  kv "$label" "$(bar "$p") $(pctfmt "$p")  ${C_TXT}$(human "$used")${C_RST}${C_DIM} / $(human "$size")${C_RST}"
+  n=$((n + 1))
+done < <(df -B1 --output=target,size,used,pcent "${xargs_[@]}" 2>/dev/null | tail -n +2 | sort -u -k1,1)
+
+# --- processes / users -------------------------------------------------------
+procs=$(find /proc -maxdepth 1 -name '[0-9]*' -type d 2>/dev/null | wc -l)
+zomb=$(ps -eo stat= 2>/dev/null | awk '/^Z/{n++} END{print n+0}')
+pline="${C_TXT}${procs}${C_RST} ${C_DIM}running${C_RST}"
+if (( zomb > 0 )); then
+  zp=$(ps -eo stat=,ppid=,comm= 2>/dev/null | awk '$1 ~ /^Z/{print $3"<-"$2}' | head -3 | paste -sd' ')
+  pline+="   $(tag_warn "${zomb} z0mb13")${C_DIM} ${zp}${C_RST}"
+fi
+kv "procs" "$pline"
+
+mapfile -t who_ < <(who 2>/dev/null | awk '{print $1}' | sort | uniq -c | awk '{print $2 ($1>1?"("$1")":"")}')
+if (( ${#who_[@]} )); then
+  kv "users" "${C_ACC}${#who_[@]}${C_RST} ${C_DIM}online${C_RST} ${C_FAINT}::${C_RST} ${C_TXT}${who_[*]}${C_RST}"
+else
+  kv "users" "${C_FAINT}nobody (yet)${C_RST}"
+fi

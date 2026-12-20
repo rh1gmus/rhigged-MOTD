@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# l33t-motd :: interfaces, gateway, listening ports
+. /usr/local/lib/l33t-motd/lib.sh 2>/dev/null || exit 0
+have ip || exit 0
+
+section "02" "N3T.L1NK"
+
+is_private() {
+  case "$1" in
+    10.*|192.168.*|127.*|169.254.*) return 0 ;;
+    172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 0 ;;
+    100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 0 ;;   # CGNAT
+    f[cd]*|fe80:*) return 0 ;;
+  esac
+  return 1
+}
+
+# --- addresses, grouped by interface -----------------------------------------
+declare -A seen
+while read -r _ ifc _ addr _; do
+  [[ "$ifc" == lo || "$ifc" == docker* || "$ifc" == veth* || "$ifc" == br-* ]] && continue
+  a="${addr%/*}"
+  if is_private "$a"; then t="${C_FAINT}lan${C_RST}"; c="$C_DIM"; else t="${C_ACC2}pub${C_RST}"; c="$C_TXT"; fi
+  label=""
+  [ -z "${seen[$ifc]:-}" ] && label="$ifc" && seen[$ifc]=1
+  kv "$label" "${t} ${c}${a}${C_RST}${C_FAINT}/${addr#*/}${C_RST}"
+done < <(ip -o addr show scope global 2>/dev/null | awk '{print $1, $2, $3, $4}' | sort -s -k2,2 -k3,3)
+
+gw=$(ip route show default 2>/dev/null | awk '/default/{print $3" via "$5; exit}')
+[ -n "$gw" ] && kv "gateway" "${C_DIM}${gw}${C_RST}"
+
+# --- listening tcp ports -----------------------------------------------------
+if [ "${L33T_SHOW_PORTS}" = "1" ] && have ss; then
+  mapfile -t ports < <(
+    ss -H -tlnp 2>/dev/null | awk '
+      {
+        n = split($4, a, ":"); port = a[n]; host = substr($4, 1, length($4) - length(port) - 1)
+        proc = "?"
+        if (match($0, /users:\(\("[^"]+"/)) { proc = substr($0, RSTART + 9, RLENGTH - 10) }
+        scope = (host ~ /^(127\.|\[::1\]|localhost)/) ? "L" : "X"
+        key = port
+        if (!(key in s) || scope == "X") { s[key] = scope; p[key] = proc }
+      }
+      END { for (k in s) print k, s[k], p[k] }' | sort -n -k1,1 | head -n "$L33T_MAX_PORTS")
+
+  if (( ${#ports[@]} )); then
+    chips=()
+    for row in "${ports[@]}"; do
+      read -r port scope proc <<<"$row"
+      [ "$proc" = "?" ] && proc=""
+      proc="${proc:0:8}"
+      if [ "$scope" = "X" ]; then
+        chips+=("${C_WARN}${port}${C_RST}${C_DIM}${proc:+/$proc}${C_RST}")
+      else
+        chips+=("${C_FAINT}${port}${proc:+/$proc}${C_RST}")
+      fi
+    done
+    # wrap chips four per line
+    label="listen"
+    for ((i = 0; i < ${#chips[@]}; i += 4)); do
+      line=""
+      for c in "${chips[@]:i:4}"; do line+="$(pad "$c" 15)"; done
+      kv "$label" "$line"
+      label=""
+    done
+    kv "" "${C_WARN}■${C_RST}${C_DIM} exposed  ${C_FAINT}■ localhost only${C_RST}"
+  fi
+fi

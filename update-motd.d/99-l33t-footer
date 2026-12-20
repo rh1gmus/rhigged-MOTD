@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# l33t-motd :: footer + random one-liner
+. /usr/local/lib/l33t-motd/lib.sh 2>/dev/null || exit 0
+
+quotes=(
+  "there is no cloud. it's just someone else's computer."
+  "it's always DNS. even when it isn't, it's DNS."
+  "measure twice, sudo once."
+  "if it isn't in git, it didn't happen."
+  "chmod 777 is not a fix. it's a confession."
+  "snapshot first. ask questions later."
+  "least privilege, most sleep."
+  "the logs know. read the logs."
+  "uptime is a vanity metric. patch the kernel."
+  "trust, but verify the checksum."
+  "every open port is a promise you have to keep."
+  "works on my machine. ships on yours."
+  "the fastest code is the code that never runs."
+  "a backup you haven't restored is a rumour."
+  "root is a responsibility, not a personality."
+  "tail -f and chill."
+  "no one ever got paged for a service they turned off."
+  "cat /dev/urandom > /dev/null # meditation"
+)
+
+if [ "$L33T_SHOW_QUOTE" = "1" ]; then
+  if [ -r "$L33T_QUOTES_FILE" ]; then
+    mapfile -t extra < <(grep -v '^\s*\(#\|$\)' "$L33T_QUOTES_FILE")
+    (( ${#extra[@]} )) && quotes=("${extra[@]}")
+  fi
+  q="${quotes[RANDOM % ${#quotes[@]}]}"
+fi
+
+echo
+printf ' %s%s%s\n' "$C_FAINT" "$(rep '─' "$L33T_WIDTH")" "$C_RST"
+[ -n "${q:-}" ] && printf '  %s$%s %s# %s%s\n' "$C_ACC" "$C_RST" "$C_DIM" "$q" "$C_RST"
+printf '  %s%s%s %s::%s %s%s%s\n' \
+  "$C_FAINT" "$(leet 'unauthorized access is logged')" "$C_RST" \
+  "$C_FAINT" "$C_RST" "$C_FAINT" "$(leet 'stay paranoid')" "$C_RST"
+echo

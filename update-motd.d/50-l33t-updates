@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# l33t-motd :: patch level, ESM, release upgrade, reboot-required
+# Reads the same caches the stock Ubuntu scripts use, so it adds no apt latency.
+. /usr/local/lib/l33t-motd/lib.sh 2>/dev/null || exit 0
+
+section "04" "P4TCH.LVL"
+
+num() { grep -oP "$1" <<<"$2" | head -1; }
+
+UPD_CACHE=/var/lib/update-notifier/updates-available
+upd=""; sec=""; esm_apps=""; esm_infra=""
+if [ -r "$UPD_CACHE" ]; then
+  txt=$(cat "$UPD_CACHE")
+  upd=$(num '\d+(?= updates? can be applied immediately)' "$txt")
+  sec=$(num '\d+(?= of these updates? (is|are) (a )?standard security)' "$txt")
+  esm_apps=$(num '\d+(?= additional security updates? can be applied with ESM Apps)' "$txt")
+  esm_infra=$(num '\d+(?= additional security updates? can be applied with ESM Infra)' "$txt")
+fi
+if [ -z "$upd" ] && [ -x /usr/lib/update-notifier/apt-check ]; then
+  r=$(timeout 5 /usr/lib/update-notifier/apt-check 2>&1)   # prints "N;M"
+  upd=${r%;*}; sec=${r#*;}
+fi
+upd=${upd:-0}; sec=${sec:-0}
+
+clear=1
+if (( upd > 0 )); then
+  clear=0
+  if (( sec > 0 )); then
+    kv "pending" "$(tag_crit "${upd}") ${C_TXT}updates${C_RST}  ${C_CRIT}${sec} security${C_RST}  ${C_FAINT}>> apt list --upgradable${C_RST}"
+  else
+    kv "pending" "$(tag_warn "${upd}") ${C_TXT}updates${C_RST}  ${C_DIM}0 security${C_RST}  ${C_FAINT}>> apt list --upgradable${C_RST}"
+  fi
+fi
+
+if (( ${esm_apps:-0} + ${esm_infra:-0} > 0 )); then
+  clear=0
+  e=""
+  (( ${esm_apps:-0} > 0 ))  && e+="${esm_apps} apps "
+  (( ${esm_infra:-0} > 0 )) && e+="${esm_infra} infra "
+  kv "esm" "${C_WARN}${e}${C_RST}${C_DIM}security fixes locked${C_RST}  ${C_FAINT}>> pro attach${C_RST}"
+fi
+
+# --- new release ------------------------------------------------------------
+REL_CACHE=/var/lib/ubuntu-release-upgrader/release-upgrade-available
+if [ -r "$REL_CACHE" ]; then
+  rel=$(grep -oP "New release '\K[^']+" "$REL_CACHE" | head -1)
+  [ -n "$rel" ] && kv "release" "${C_ACC2}${rel}${C_RST} ${C_DIM}available${C_RST}  ${C_FAINT}>> do-release-upgrade${C_RST}"
+fi
+
+# --- reboot required --------------------------------------------------------
+if [ -f /var/run/reboot-required ]; then
+  clear=0
+  since=""
+  if t=$(stat -c %Y /var/run/reboot-required 2>/dev/null); then
+    since=" ${C_FAINT}:: pending $(ago $(( $(date +%s) - t )))${C_RST}"
+  fi
+  kv "reboot" "$(tag_crit 'R3B00T R3QU1R3D')${since}"
+  if [ -r /var/run/reboot-required.pkgs ]; then
+    # kernel first, it's usually the reason
+    pk=$(sort -u /var/run/reboot-required.pkgs | awk '/^linux-image/{print 0, $0; next}{print 1, $0}' \
+         | sort -k1,1n -k2 | cut -d' ' -f2 | head -4 | paste -sd' ')
+    more=$(( $(sort -u /var/run/reboot-required.pkgs | wc -l) - 4 ))
+    (( more > 0 )) && pk+=" +${more}"
+    kv "" "${C_DIM}<- ${pk}${C_RST}"
+  fi
+fi
+
+# --- last apt metadata sync -------------------------------------------------
+stamp=""
+for f in /var/lib/apt/periodic/update-success-stamp /var/lib/apt/lists/partial; do
+  [ -e "$f" ] && stamp=$(stat -c %Y "$f" 2>/dev/null) && break
+done
+if [ -n "$stamp" ]; then
+  age=$(( $(date +%s) - stamp ))
+  c="$C_DIM"; (( age > 3 * 86400 )) && c="$C_WARN"
+  kv "apt sync" "${c}$(ago "$age") ago${C_RST}"
+fi
+
+(( clear )) && kv "status" "$(tag_ok 'FULLY P4TCH3D') ${C_DIM}nothing to see here${C_RST}"
+exit 0

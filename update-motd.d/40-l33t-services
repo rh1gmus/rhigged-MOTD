@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# l33t-motd :: systemd health, docker, fail2ban
+. /usr/local/lib/l33t-motd/lib.sh 2>/dev/null || exit 0
+
+section "03" "D43M0N5"
+
+# --- systemd -----------------------------------------------------------------
+if have systemctl; then
+  state=$(systemctl is-system-running 2>/dev/null)
+  mapfile -t failed < <(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}')
+  if (( ${#failed[@]} )); then
+    list=$(printf '%s ' "${failed[@]:0:4}")
+    (( ${#failed[@]} > 4 )) && list+="+$(( ${#failed[@]} - 4 ))"
+    kv "systemd" "$(tag_crit "${#failed[@]} F41L3D") ${C_TXT}${list}${C_RST}"
+    kv "" "${C_FAINT}>> systemctl --failed${C_RST}"
+  else
+    kv "systemd" "$(tag_ok 0K) ${C_DIM}${state:-running}, 0 failed units${C_RST}"
+  fi
+fi
+
+# --- docker ------------------------------------------------------------------
+if have docker && [ -S /var/run/docker.sock ]; then
+  if out=$(timeout "$L33T_TIMEOUT" docker ps -a --format '{{.State}}|{{.Names}}|{{.Status}}' 2>/dev/null); then
+    total=0; run=0; bad=()
+    while IFS='|' read -r st name status; do
+      [ -z "$st" ] && continue
+      total=$((total + 1))
+      if [ "$st" = "running" ]; then
+        run=$((run + 1))
+        [[ "$status" == *unhealthy* ]] && bad+=("${name}(unhealthy)")
+      elif [[ "$st" != "created" ]] && [[ "$status" != "Exited (0)"* ]]; then
+        bad+=("$name")
+      fi
+    done <<<"$out"
+    line="${C_ACC}${run}${C_RST}${C_DIM}/${total} containers up${C_RST}"
+    (( ${#bad[@]} )) && line+="  $(tag_warn "${#bad[@]} D0WN") ${C_TXT}${bad[*]:0:3}${C_RST}"
+    kv "docker" "$line"
+  else
+    kv "docker" "$(tag_warn "N0 R3SP0NS3") ${C_DIM}daemon unreachable${C_RST}"
+  fi
+fi
+
+# --- fail2ban ----------------------------------------------------------------
+if have fail2ban-client; then
+  if jails=$(timeout "$L33T_TIMEOUT" fail2ban-client status 2>/dev/null | awk -F: '/Jail list/{gsub(/[ \t]/,"",$2); print $2}'); then
+    if [ -n "$jails" ]; then
+      label="fail2ban"
+      IFS=',' read -ra jl <<<"$jails"
+      for j in "${jl[@]}"; do
+        s=$(timeout "$L33T_TIMEOUT" fail2ban-client status "$j" 2>/dev/null)
+        cur=$(awk -F: '/Currently banned/{gsub(/ /,"",$2); print $2}' <<<"$s")
+        tot=$(awk -F: '/Total banned/{gsub(/ /,"",$2); print $2}' <<<"$s")
+        c="$C_DIM"; (( ${cur:-0} > 0 )) && c="$C_ACC2"
+        kv "$label" "${C_TXT}$(printf '%-14s' "$j")${C_RST} ${c}${cur:-0} b4nn3d${C_RST} ${C_FAINT}:: ${tot:-0} lifetime${C_RST}"
+        label=""
+      done
+    else
+      kv "fail2ban" "$(tag_warn) ${C_DIM}running, no jails${C_RST}"
+    fi
+  else
+    kv "fail2ban" "${C_FAINT}installed, not responding${C_RST}"
+  fi
+fi
+
+# --- ssh: failed auth since boot (journal, fast path only) -------------------
+if have journalctl; then
+  fails=$(timeout "$L33T_TIMEOUT" journalctl -u ssh -u sshd --since "-24h" --no-pager -q -o cat 2>/dev/null \
+          | grep -cE 'Failed password|Invalid user|authentication failure')
+  if [ -n "$fails" ]; then
+    c="$C_DIM"; (( fails > 100 )) && c="$C_WARN"
+    kv "sshd" "${c}${fails} failed auth attempts${C_RST} ${C_FAINT}:: last 24h${C_RST}"
+  fi
+fi
